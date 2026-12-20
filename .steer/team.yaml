@@ -1,0 +1,7 @@
+# Équipe Steer : identifiant GitHub → rôles (product, eng, admin).
+# Modifier ce fichier exige une PR validée par un admin (/steer valider config).
+members:
+  sethlawson07:
+    - admin
+    - product
+    - eng

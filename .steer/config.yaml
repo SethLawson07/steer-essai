@@ -1,0 +1,12 @@
+# Steer — réglages du dépôt. Tout est facultatif (défauts : docs/configuration.md).
+# Agents : claude-code ou codex, avec la connexion de chacun dans VS Code (aucune clé API).
+# Modifier ce fichier exige une PR validée par un admin (/steer valider config).
+steps:
+  what: claude-code
+  how: claude-code
+  how_review: codex
+  build: claude-code
+  build_review: codex
+  evaluation: claude-code
+tests:
+  command: python -m pytest -q

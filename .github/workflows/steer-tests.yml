@@ -1,0 +1,13 @@
+# Tests Steer — généré depuis .steer/config.yaml par l'extension Steer Factory.
+name: steer-tests
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests
+        run: "python -m pytest -q"
