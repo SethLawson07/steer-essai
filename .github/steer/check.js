@@ -7432,6 +7432,14 @@ var GitHub = class {
   pulls(state = "all") {
     return this.all(`/pulls?state=${state}&sort=created&direction=desc`);
   }
+  /** PR ouvertes depuis une branche de ce dépôt. */
+  pullsForBranch(branch) {
+    return this.req("GET", `/pulls?state=open&head=${encodeURIComponent(`${this.owner}:${branch}`)}`);
+  }
+  /** PR associées à un commit (ex. le commit de fusion poussé sur main). */
+  commitPulls(sha) {
+    return this.req("GET", `/commits/${sha}/pulls`);
+  }
   comments(n) {
     return this.all(`/issues/${n}/comments`);
   }
@@ -8008,39 +8016,44 @@ function describe(r) {
 
 // src/checker/arbiter.ts
 var REPLY_RE = /<!-- steer:reply-to:(\d+) -->/;
+var WELCOME = "<!-- steer:welcome -->";
 var log = (m) => console.log(m);
 async function run(eventName, ev, gh, now = () => (/* @__PURE__ */ new Date()).toISOString()) {
-  let n;
+  const main2 = ev.repository.default_branch;
+  let numbers = [];
+  let mode = "arbitrate";
   if (eventName === "issue_comment") {
     if (!ev.issue?.pull_request) return log("Commentaire hors PR : rien \xE0 faire.");
-    n = ev.issue.number;
-  } else if (eventName === "pull_request_target") {
-    n = ev.pull_request?.number;
+    numbers = [ev.issue.number];
+  } else if (eventName === "workflow_run" && ev.workflow_run) {
+    numbers = (ev.workflow_run.pull_requests ?? []).map((p) => p.number);
+    if (!numbers.length && ev.workflow_run.head_branch !== main2) numbers = (await gh.pullsForBranch(ev.workflow_run.head_branch)).map((p) => p.number);
+  } else if (eventName === "push") {
+    if (ev.ref !== `refs/heads/${main2}` || !ev.after) return log("Push hors branche principale : rien \xE0 faire.");
+    numbers = (await gh.commitPulls(ev.after)).filter((p) => p.merged_at).map((p) => p.number);
+    mode = "ship";
+  } else if (eventName === "pull_request_target" && ev.pull_request) {
+    numbers = [ev.pull_request.number];
+    if (ev.action === "closed") mode = "ship";
   }
-  if (!n) return log(`\xC9v\xE9nement ${eventName} ignor\xE9.`);
-  const pr = await gh.pr(n);
-  const teamFile = await gh.file(TEAM_PATH, ev.repository.default_branch);
-  if (!teamFile) return log(`${TEAM_PATH} absent de ${ev.repository.default_branch} : Steer n'est pas install\xE9.`);
+  if (!numbers.length) return log(`\xC9v\xE9nement ${eventName} : aucune PR concern\xE9e.`);
+  const teamFile = await gh.file(TEAM_PATH, main2);
+  if (!teamFile) return log(`${TEAM_PATH} absent de ${main2} : Steer n'est pas install\xE9.`);
   let team;
   try {
     team = parseTeam(teamFile.text);
   } catch (e) {
     return log(`\xC9quipe illisible : ${e.message}`);
   }
+  for (const n of numbers) await one(n, mode, team, gh, now);
+}
+async function one(n, mode, team, gh, now) {
+  const pr = await gh.pr(n);
   const comments = await gh.comments(n);
   const records = readRecords(comments);
   const state = replay(records, pr.created_at);
   const ctx = await context(gh, pr);
-  if (eventName === "pull_request_target" && ev.action === "opened") {
-    try {
-      await gh.addLabel(n, STEER_LABEL);
-    } catch {
-    }
-    if (!isConfigPr(ctx.files)) {
-      await gh.comment(n, welcome(n));
-    }
-  }
-  if (eventName === "pull_request_target" && ev.action === "closed") {
+  if (mode === "ship") {
     if (pr.merged_at && !state.shipped) {
       const sha = pr.merge_commit_sha ?? pr.head.sha;
       const p2 = portes(state, ctx);
@@ -8053,7 +8066,14 @@ async function run(eventName, ev, gh, now = () => (/* @__PURE__ */ new Date()).t
     }
     return;
   }
-  if (pr.state !== "open") return log("PR ferm\xE9e : rien \xE0 arbitrer.");
+  if (pr.state !== "open") return log(`PR ${n} ferm\xE9e : rien \xE0 arbitrer.`);
+  if (!isConfigPr(ctx.files) && !comments.some((c) => isBotComment(c) && (c.body ?? "").includes(WELCOME))) {
+    try {
+      await gh.addLabel(n, STEER_LABEL);
+    } catch {
+    }
+    await gh.comment(n, welcome(n));
+  }
   const answered = new Set(comments.filter(isBotComment).map((c) => REPLY_RE.exec(c.body ?? "")?.[1]).filter(Boolean));
   for (const c of comments) {
     if (isBotComment(c) || answered.has(String(c.id)) || !c.user) continue;
@@ -8075,7 +8095,7 @@ async function run(eventName, ev, gh, now = () => (/* @__PURE__ */ new Date()).t
   }
   const p = portes(state, ctx);
   await gh.publishCheck(pr.head.sha, p.conclusion, p.title, p.summary, pr.html_url);
-  log(`steer/portes = ${p.conclusion} : ${p.title}`);
+  log(`PR ${n} : steer/portes = ${p.conclusion} : ${p.title}`);
 }
 async function context(gh, pr) {
   const head = pr.head.sha;
@@ -8089,7 +8109,7 @@ async function context(gh, pr) {
 }
 function welcome(n) {
   return [
-    `**Steer** \u2014 Commande **${orderId(n)}** ouverte. Documents : \`${orderDir(n)}/\`.`,
+    `**Steer** \u2014 Commande **${orderId(n)}** ouverte. Documents : \`${orderDir(n)}/\`. ${WELCOME}`,
     "",
     "D\xE9cisions (en commentaire, ou depuis l'extension VS Code) :",
     ...SYNTAX.map((s) => `- \`${s}\``),

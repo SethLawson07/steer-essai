@@ -10,3 +10,5 @@ steps:
   evaluation: claude-code
 tests:
   command: python -m pytest -q
+  setup: pip install pytest
+  python: "3.12"
